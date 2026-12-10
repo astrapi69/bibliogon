@@ -118,6 +118,26 @@ Allowed on either machine:
 | Plugin suites | nightly, or `gh workflow run nightly.yml --ref <branch>` | `nightly.yml` |
 | The production compose stack in a browser | `make prod-container-remote` | `prod-container-smoke.yml` |
 
+Besides `ci.yml`, four workflows start on a pull request, each only behind a
+path filter, and they stay there (the maintainer's decision of 2026-12-10,
+#1199):
+
+| Workflow | Pull request into | Paths | Also runs |
+|---|---|---|---|
+| `launcher-linux.yml` | `main`, `develop` | `launcher/**`, `.github/workflows/launcher-linux.yml` | on a push to `main` with the same paths, when a release is created, by hand |
+| `launcher-macos.yml` | `main` | `launcher/**`, `.github/workflows/launcher-macos.yml` | the same |
+| `launcher-windows.yml` | `main` | `launcher/**`, `.github/workflows/launcher-windows.yml` | the same |
+| `prod-container-smoke.yml` | any branch | `docker-compose.prod.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/security/**`, `e2e/prod-container/**`, `e2e/playwright.prod-container.config.ts`, `.github/workflows/prod-container-smoke.yml` | called by `release-gate.yml`, by hand (the row above) |
+
+A pull request into `develop` starts `launcher-linux.yml` and
+`prod-container-smoke.yml` only. A release reaches `main` without a pull
+request (`make release-finish` merges it), so the pull request trigger of the
+macOS and the Windows launcher is idle, and a change under `launcher/**`
+starts the two on its branch by hand (AG-093):
+`gh workflow run launcher-windows.yml --ref <branch>`, the same for
+`launcher-macos.yml`. Another heavy suite comes onto pull requests only behind
+a path filter and by a decision of the maintainer, recorded here.
+
 Watch runs in the background with `gh run watch <id>` when you know the run
 id. `gh pr checks <n> --watch` is GraphQL-backed and refused in a Claude Code
 session (HTTP 403), so a hand-written wait goes over the REST check-runs - and
