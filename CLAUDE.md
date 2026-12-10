@@ -85,7 +85,7 @@ Plugin versions move with `make sync-versions`; do not hand-edit them.
 - TipTap JSON is the storage format (not HTML, not Markdown)
 - i18n: every UI string in `backend/config/i18n/{lang}.yaml`, all catalogs in parity
 - Python: type hints, Pydantic v2, SQLAlchemy 2.0; TypeScript: strict, no `any`
-- Commits: English, conventional, issue first (`Closes #N`), no AI co-author, human git identity
+- Commits: English, conventional, issue first (`Closes #N`), human git identity; an AI agent may be named in a `Co-Authored-By` trailer
 - Gitflow (#79): branch from `develop`, PR to `develop`; only releases reach `main`
 - E2E: `data-testid` selectors only
 - Secrets never in committed config: `app.yaml` < `~/.config/bibliogon/secrets.yaml` < env vars (docs/configuration.md)
