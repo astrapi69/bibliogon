@@ -13,6 +13,7 @@
  */
 
 import type { AiChatMessage } from "./llmClient";
+import { repairUnescapedQuotes } from "./jsonRepair";
 
 /** The article-metadata fields the generator supports. */
 export type AiMetaField = "seo_title" | "seo_description" | "tags";
@@ -50,6 +51,7 @@ const FIELD_PROMPTS: Record<AiMetaField, string> = {
         '- Return ONLY a JSON array of strings, e.g. ["tag one", "tag two"].\n' +
         "- Short tags (1-3 words each).\n" +
         "- No duplicates, no hashes, no single characters.\n" +
+        'If a tag contains a double-quote character, escape it as \\".\n' +
         "- Write tags in {language}.",
 };
 
@@ -99,11 +101,20 @@ function parseTagList(content: string): string[] {
     const start = content.indexOf("[");
     const end = content.lastIndexOf("]");
     if (start === -1 || end === -1 || end <= start) return [];
+    const slice = content.slice(start, end + 1);
     try {
-        const parsed: unknown = JSON.parse(content.slice(start, end + 1));
+        const parsed: unknown = JSON.parse(slice);
         if (!Array.isArray(parsed)) return [];
         return parsed.map((entry) => String(entry).trim()).filter((entry) => entry.length > 1);
     } catch {
-        return [];
+        // Some models leave `"` unescaped inside a tag, which invalidates the
+        // whole array. Repair and retry once rather than returning nothing.
+        try {
+            const parsed: unknown = JSON.parse(repairUnescapedQuotes(slice));
+            if (!Array.isArray(parsed)) return [];
+            return parsed.map((entry) => String(entry).trim()).filter((entry) => entry.length > 1);
+        } catch {
+            return [];
+        }
     }
 }
