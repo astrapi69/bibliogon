@@ -38,6 +38,9 @@
  * same rules is the thing the move avoids. Re-exported here so every
  * existing importer is unchanged.
  */
+
+import { repairUnescapedQuotes } from "./jsonRepair";
+
 export {
   APPLY_SKIP_EMPTY,
   APPLY_SKIP_POPULATED,
@@ -58,6 +61,12 @@ export {extractBodyText} from "../lib/ai/template/bodyPreview";
  * failure or a non-object result, so the caller treats the class as having
  * produced nothing usable. Mirrors `_parse_ai_yaml_fragment`'s contract,
  * adapted to JSON.
+ *
+ * Some models — typically smaller or local ones — emit `"` characters
+ * inside JSON string values without escaping them, which invalidates the
+ * whole object. Rather than silently returning `{}`, a last-resort pass
+ * (see `repairUnescapedQuotes` in `./jsonRepair`) escapes those stray
+ * quotes and retries.
  */
 export function parseAiObject(text: string): Record<string, unknown> {
   if (!text) return {};
@@ -81,7 +90,13 @@ export function parseAiObject(text: string): Record<string, unknown> {
       try {
         return asObject(JSON.parse(cleaned.slice(start, end + 1)));
       } catch {
-        return {};
+        // Last resort: the model may have left `"` unescaped inside string
+        // values. Escape them and try once more.
+        try {
+          return asObject(JSON.parse(repairUnescapedQuotes(cleaned.slice(start, end + 1))));
+        } catch {
+          return {};
+        }
       }
     }
     return {};

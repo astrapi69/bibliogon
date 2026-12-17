@@ -181,4 +181,20 @@ describe("parseAiObject", () => {
     expect(parseAiObject('"just a string"')).toEqual({});
     expect(parseAiObject("42")).toEqual({});
   });
+
+  it("recovers an object whose string values contain unescaped quotes", () => {
+    // A model leaves a `"` unescaped inside a value (quoting a word), which
+    // makes the whole object invalid JSON. The repair pass escapes it.
+    const broken =
+      '{"characters":[{"name":"Anna","description":"She keeps the "home" room clean"}],"count":1}';
+    expect(() => JSON.parse(broken)).toThrow(); // input really is broken
+    expect(parseAiObject(broken)).toEqual({
+      characters: [{ name: "Anna", description: 'She keeps the "home" room clean' }],
+      count: 1,
+    });
+  });
+
+  it("does not double-escape already-escaped quotes", () => {
+    expect(parseAiObject('{"s":"a\\"b c","t":"ok"}')).toEqual({ s: 'a"b c', t: "ok" });
+  });
 });
