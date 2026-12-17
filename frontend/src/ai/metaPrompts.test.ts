@@ -50,6 +50,13 @@ describe("parseMetaResponse", () => {
         expect(out.generated_tags).toEqual(["ok", "fine"]);
     });
 
+    it("recovers a tag array that has an unescaped quote in a value", () => {
+        // A model leaves a `"` unescaped inside a tag, which invalidates the
+        // whole array; the repair pass escapes it so the tags are recovered.
+        const out = parseMetaResponse("tags", '["alpha", "say "hi" now"]');
+        expect(out.generated_tags).toEqual(["alpha", 'say "hi" now']);
+    });
+
     it("returns an empty tag list on a non-array / malformed reply", () => {
         expect(parseMetaResponse("tags", "no array here").generated_tags).toEqual([]);
         expect(parseMetaResponse("tags", "{not: json}").generated_tags).toEqual([]);
