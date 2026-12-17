@@ -75,6 +75,31 @@ async def test_chat_connection_error(client):
 
 
 @pytest.mark.asyncio
+async def test_chat_read_timeout_raises_llm_error(client):
+    """A slow-but-alive upstream must surface as a clean LLMError, not a 500."""
+    with patch(
+        "httpx.AsyncClient",
+        return_value=_mock_http(
+            post_side_effect=httpx.ReadTimeout("timed out", request=httpx.Request("POST", "http://x"))
+        ),
+    ):
+        with pytest.raises(LLMError, match="zu lange geantwortet"):
+            await client.chat([{"role": "user", "content": "Hi"}])
+
+
+@pytest.mark.asyncio
+async def test_chat_anthropic_read_timeout_raises_llm_error(anthropic_client):
+    with patch(
+        "httpx.AsyncClient",
+        return_value=_mock_http(
+            post_side_effect=httpx.ReadTimeout("timed out", request=httpx.Request("POST", "http://x"))
+        ),
+    ):
+        with pytest.raises(LLMError, match="zu lange geantwortet"):
+            await anthropic_client.chat([{"role": "user", "content": "Hi"}])
+
+
+@pytest.mark.asyncio
 async def test_chat_auth_error(client):
     mock_response = MagicMock()
     mock_response.is_success = False
