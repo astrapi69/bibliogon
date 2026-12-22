@@ -205,6 +205,12 @@ Completed phases and their content. Current state in CLAUDE.md, open items in RO
   `//host/x.js`, and resolves relative references against a
   `<base href>` on another host. Hyperlinks stay non-findings. None of
   these occurs in a build today; the gap was in the guard.
+- **Storyboard "Generate from book text" no longer overwrites your chapter
+  notes (#1213).** A chapter that already has notes starts unticked and
+  disabled in the preview, with the "already exists" hint, and "Apply all"
+  and "Apply selected" skip it. Chapters without notes are filled as
+  before. The plot arc and continuity notes are still shown in the dialog
+  only.
 
 ### Security
 - **Python dependency advisories fixed (#1171).** aiohttp 3.14.5,
