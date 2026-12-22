@@ -205,6 +205,11 @@ Completed phases and their content. Current state in CLAUDE.md, open items in RO
   `//host/x.js`, and resolves relative references against a
   `<base href>` on another host. Hyperlinks stay non-findings. None of
   these occurs in a build today; the gap was in the guard.
+- **A failed Review Chapter job now shows its error (#1211).** The review
+  panel ignored the `review_error` event and a job that ended as failed:
+  no toast, no message, the spinner only stopped. The hook now reports the
+  job's error text, and falls back to the generic AI-unreachable message
+  when the job carries none.
 
 ### Security
 - **Python dependency advisories fixed (#1171).** aiohttp 3.14.5,

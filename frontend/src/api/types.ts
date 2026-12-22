@@ -1526,6 +1526,7 @@ export interface AiAsyncJobSubmit {
 
 export interface AiJobStatus {
     status: string;
+    error?: string | null;
     result?: { review?: string } & Record<string, unknown>;
 }
 
