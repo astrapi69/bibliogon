@@ -10,7 +10,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    # One worker: app.job_store keeps async jobs in process memory (#1210).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
     volumes:
       - bibliogon-data:/app/data
     environment:
