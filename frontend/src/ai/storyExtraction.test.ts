@@ -282,4 +282,56 @@ describe("extractStoryboard + applyStoryboard", () => {
       expect.objectContaining({ version: 4, notes: "Der Höhepunkt.", story_beat: "climax" }),
     );
   });
+
+  describe("chapters that already have notes (#1213)", () => {
+    beforeEach(() => {
+      storage.chapters.list.mockResolvedValue([
+        {
+          id: "c1",
+          title: "Anfang",
+          content: tiptap("Setup-Text"),
+          version: 3,
+          notes: "Meine eigenen Notizen.",
+        },
+        { id: "c2", title: "Mitte", content: tiptap("Mittel-Text"), version: 4, notes: "   " },
+        { id: "c3", title: "Ende", content: tiptap("Climax-Text"), version: 5, notes: null },
+      ]);
+      reply({
+        chapters: [
+          { index: 1, summary: "KI-Zusammenfassung 1." },
+          { index: 2, summary: "KI-Zusammenfassung 2." },
+          { index: 3, summary: "KI-Zusammenfassung 3." },
+        ],
+        plot_arc: "",
+        continuity_notes: [],
+      });
+    });
+
+    it("marks only chapters with non-blank notes as existing", async () => {
+      const result = await extractStoryboard("b1");
+
+      const existing = Object.fromEntries(result.items.map((item) => [item.key, item.existing]));
+      expect(existing).toEqual({ c1: true, c2: false, c3: false });
+    });
+
+    it("keeps the author's notes when every proposal is applied", async () => {
+      const extraction = await extractStoryboard("b1");
+      const everything = new Set(extraction.items.map((item) => item.key));
+
+      const applied = await applyStoryboard("b1", extraction, everything);
+
+      expect(applied).toBe(2);
+      const touched = storage.chapters.update.mock.calls.map((call: unknown[]) => call[1]);
+      expect(touched).toEqual(["c2", "c3"]);
+    });
+
+    it("does not report a skipped chapter as applied", async () => {
+      const extraction = await extractStoryboard("b1");
+
+      const applied = await applyStoryboard("b1", extraction, new Set(["c1"]));
+
+      expect(applied).toBe(0);
+      expect(storage.chapters.update).not.toHaveBeenCalled();
+    });
+  });
 });

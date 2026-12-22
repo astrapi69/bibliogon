@@ -120,6 +120,8 @@ interface ChapterProposal {
     summary: string;
     beat: string | null;
     moodColor: string | null;
+    /** True when the chapter already carries notes the author wrote. */
+    hasNotes: boolean;
 }
 
 export interface StoryBibleExtraction {
@@ -386,6 +388,7 @@ export async function extractStoryboard(
                 summary,
                 beat,
                 moodColor,
+                hasNotes: Boolean(chapter.notes?.trim()),
             });
         }
 
@@ -408,6 +411,7 @@ export async function extractStoryboard(
         badgeKey: "ui.ai_extraction.badge.chapter",
         title: proposal.title || `#${proposals.indexOf(proposal) + 1}`,
         detail: proposal.summary,
+        existing: proposal.hasNotes,
     }));
 
     return { kind: "storyboard", chapters: proposals, items, notes, tokens };
@@ -487,7 +491,8 @@ export async function applyStoryBible(
 
 /**
  * Apply the selected Storyboard proposals onto the chapter annotation columns
- * (summary -> notes, plus beat + mood when present). Returns the count applied.
+ * (summary -> notes, plus beat + mood when present). A chapter that already has
+ * notes is never overwritten, even when selected. Returns the count applied.
  */
 export async function applyStoryboard(
     bookId: string,
@@ -497,7 +502,7 @@ export async function applyStoryboard(
     const storage = getStorage().chapters;
     let applied = 0;
     for (const proposal of extraction.chapters) {
-        if (!selected.has(proposal.key)) continue;
+        if (!selected.has(proposal.key) || proposal.hasNotes) continue;
         await storage.update(bookId, proposal.chapterId, {
             version: proposal.version,
             notes: proposal.summary,
