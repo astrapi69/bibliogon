@@ -205,6 +205,14 @@ Completed phases and their content. Current state in CLAUDE.md, open items in RO
   `//host/x.js`, and resolves relative references against a
   `<base href>` on another host. Hyperlinks stay non-findings. None of
   these occurs in a build today; the gap was in the guard.
+- **Async jobs no longer 404 in the production container (#1210).**
+  `docker-compose.prod.yml` started the backend with `--workers 2`, but
+  `app.job_store` keeps every async job (AI review, export, audiobook,
+  Medium import, bulk fill) in the memory of one worker process. The
+  request that submitted a job and the one that streamed it could land on
+  different workers, and the stream answered 404 "Job not found" while the
+  job ran on. The container now runs one worker, and a test fails if a
+  compose file or the Dockerfile asks for more.
 
 ### Security
 - **Python dependency advisories fixed (#1171).** aiohttp 3.14.5,
