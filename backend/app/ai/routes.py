@@ -395,6 +395,20 @@ def review_meta() -> dict[str, Any]:
     }
 
 
+def _empty_review_message(usage: dict[str, Any]) -> str:
+    """Explain an empty model response, citing reasoning-token use when reported."""
+    completion = usage.get("completion_tokens", 0)
+    reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
+    detail = (
+        f" ({completion} completion tokens, {reasoning} used for reasoning)" if completion else ""
+    )
+    return (
+        "The model returned no text" + detail + ". A reasoning model may have used its whole "
+        "output budget before answering: raise max_tokens (Settings > AI) or the model's "
+        "context length, or use a non-reasoning model."
+    )
+
+
 async def _run_review_job(
     job_id: str,
     req: ReviewRequest,
@@ -428,14 +442,15 @@ async def _run_review_job(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=2048,
         )
+        review_markdown = result["content"]
+        usage = result.get("usage", {})
+        if not review_markdown.strip():
+            raise LLMError(_empty_review_message(usage))
     except LLMError as exc:
         job_store.publish_event(job_id, "review_error", {"error": str(exc)})
         raise
 
-    review_markdown = result["content"]
-    usage = result.get("usage", {})
     _track_usage(req.book_id, usage)
 
     chapter_slug = slugify(req.chapter_title or req.chapter_id or review_id)

@@ -165,6 +165,14 @@ Completed phases and their content. Current state in CLAUDE.md, open items in RO
   switches the check on and sees the request.
 
 ### Fixed
+- **Review Chapter uses the configured `max_tokens` and reports an empty
+  answer (#1209).** The async review pinned `max_tokens=2048`, so the
+  Settings > AI value never applied, and a reasoning model that spent
+  the whole budget thinking left an empty review that still ended as a
+  success: an empty report file, no text and no error. The review now
+  honours the configured value, and an empty or whitespace-only answer
+  fails the job with a message that names the token use and `max_tokens`
+  and writes no report file.
 - **KDP no longer rejects the book description over `strong` or `h2` (#1119).**
   The preview let `strong` through and the AI prompts asked for `h2`,
   both tags KDP refuses. The preview now shows what KDP accepts (`strong`

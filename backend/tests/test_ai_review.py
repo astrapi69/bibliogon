@@ -480,3 +480,97 @@ def test_download_without_book_id_returns_422(enabled_client):
 def test_jobs_endpoint_returns_404_for_unknown_id(enabled_client):
     resp = enabled_client.get("/api/ai/jobs/nonexistentjobid")
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Async review: configured max_tokens + empty-response handling
+# ---------------------------------------------------------------------------
+
+
+def _submit_and_wait(client, mock_client, book_id="emptybook1", timeout_s=3):
+    """Submit an async review against a mocked LLM client and poll to a terminal state."""
+    import time
+
+    with patch("app.ai.routes._get_client", return_value=mock_client):
+        submit = client.post(
+            "/api/ai/review/async",
+            json={
+                "content": "Chapter text.",
+                "chapter_title": "Test Chapter",
+                "book_id": book_id,
+                "language": "en",
+                "focus": ["consistency"],
+            },
+        )
+        job_id = submit.json()["job_id"]
+        review_id = submit.json()["review_id"]
+        deadline = time.time() + timeout_s
+        poll = client.get(f"/api/ai/jobs/{job_id}")
+        while time.time() < deadline:
+            poll = client.get(f"/api/ai/jobs/{job_id}")
+            if poll.json()["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+    return poll.json(), review_id
+
+
+def test_review_async_does_not_override_configured_max_tokens(
+    enabled_client, tmp_path, monkeypatch
+):
+    """The review must not pin max_tokens; the configured ai.max_tokens applies."""
+    monkeypatch.chdir(tmp_path)
+    mock_client = AsyncMock()
+    mock_client.chat = AsyncMock(
+        return_value={"content": "## Summary\nOk.", "model": "t", "usage": {"total_tokens": 5}}
+    )
+    job, _ = _submit_and_wait(enabled_client, mock_client)
+    assert job["status"] == "completed"
+    assert mock_client.chat.await_args.kwargs.get("max_tokens") is None
+
+
+def test_review_async_empty_content_fails_with_clear_error(enabled_client, tmp_path, monkeypatch):
+    """An empty model response (e.g. reasoning exhausted the budget) is an error, not a success."""
+    monkeypatch.chdir(tmp_path)
+    mock_client = AsyncMock()
+    mock_client.chat = AsyncMock(
+        return_value={
+            "content": "",
+            "model": "reasoner",
+            "usage": {
+                "prompt_tokens": 3065,
+                "completion_tokens": 2048,
+                "total_tokens": 5113,
+                "completion_tokens_details": {"reasoning_tokens": 2044},
+            },
+        }
+    )
+    job, review_id = _submit_and_wait(enabled_client, mock_client)
+    assert job["status"] == "failed"
+    assert "no text" in job["error"].lower()
+    assert "max_tokens" in job["error"]
+    assert (
+        enabled_client.get(f"/api/ai/review/{review_id}/report.md?book_id=emptybook1").status_code
+        == 404
+    )
+
+
+def test_review_async_whitespace_only_content_fails(enabled_client, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mock_client = AsyncMock()
+    mock_client.chat = AsyncMock(
+        return_value={"content": "  \n\t ", "model": "t", "usage": {"total_tokens": 5}}
+    )
+    job, _ = _submit_and_wait(enabled_client, mock_client)
+    assert job["status"] == "failed"
+
+
+def test_review_async_empty_response_persists_no_report(enabled_client, tmp_path, monkeypatch):
+    """An empty response must not persist a report file."""
+    monkeypatch.chdir(tmp_path)
+    mock_client = AsyncMock()
+    mock_client.chat = AsyncMock(return_value={"content": "", "model": "t", "usage": {}})
+    _, review_id = _submit_and_wait(enabled_client, mock_client, book_id="emptybook2")
+    assert (
+        enabled_client.get(f"/api/ai/review/{review_id}/report.md?book_id=emptybook2").status_code
+        == 404
+    )
