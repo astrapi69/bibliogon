@@ -4,12 +4,12 @@
  * Covers: initial fetch, error handling (silently treats as unavailable),
  * manual refresh, and the two pure utility functions.
  *
- * Polling and focus-refetch are not tested here because fake timers
- * conflict with renderHook's async internals. Those behaviors are
- * covered by the E2E suite.
+ * Polling is covered in the last block with only setInterval and Date
+ * faked: waitFor polls through setInterval, so a fully faked clock would
+ * hang it. Promises are flushed with act instead.
  */
 
-import {describe, it, expect, vi, beforeEach} from "vitest"
+import {describe, it, expect, vi, beforeEach, afterEach} from "vitest"
 import {renderHook, act, waitFor} from "@testing-library/react"
 
 import {
@@ -148,5 +148,90 @@ describe("useEditorPluginStatus hook", () => {
         grammar: {available: true, reason: null},
       })
     })
+  })
+})
+
+// --- Polling and refetch cadence (#1212) ---
+
+describe("useEditorPluginStatus polling cadence (#1212)", () => {
+  let mockEditorPluginStatus: ReturnType<typeof vi.fn>
+
+  function setHidden(hidden: boolean) {
+    Object.defineProperty(document, "hidden", {configurable: true, get: () => hidden})
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      vi.advanceTimersByTime(ms)
+    })
+  }
+
+  async function mount() {
+    const {useEditorPluginStatus} = await import("./useEditorPluginStatus")
+    const rendered = renderHook(() => useEditorPluginStatus())
+    await act(async () => {})
+    return rendered
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({toFake: ["setInterval", "clearInterval", "Date"]})
+    setHidden(false)
+    const {api} = await import("../../api/client")
+    mockEditorPluginStatus = vi.mocked(api.editorPluginStatus)
+    mockEditorPluginStatus.mockReset()
+    mockEditorPluginStatus.mockResolvedValue({})
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    setHidden(false)
+  })
+
+  it("does not poll while the tab is hidden", async () => {
+    await mount()
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(1)
+
+    setHidden(true)
+    await advance(10 * 60_000)
+
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it("polls every five minutes while visible, not every thirty seconds", async () => {
+    await mount()
+
+    await advance(60_000)
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(1)
+
+    await advance(4 * 60_000)
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it("ignores a focus event right after a fetch and refetches once the data is stale", async () => {
+    await mount()
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(1)
+
+    await advance(31_000)
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it("refetches when a long-hidden tab becomes visible again", async () => {
+    await mount()
+
+    setHidden(true)
+    await advance(10 * 60_000)
+    setHidden(false)
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+
+    expect(mockEditorPluginStatus).toHaveBeenCalledTimes(2)
   })
 })

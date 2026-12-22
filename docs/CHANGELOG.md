@@ -205,6 +205,12 @@ Completed phases and their content. Current state in CLAUDE.md, open items in RO
   `//host/x.js`, and resolves relative references against a
   `<base href>` on another host. Hyperlinks stay non-findings. None of
   these occurs in a build today; the gap was in the guard.
+- **An idle editor no longer probes the AI server every 30 seconds
+  (#1212).** The editor polled `/api/editor/plugin-status`, which asks the
+  AI server for its model list, every 30 seconds and on every window focus,
+  in every open tab. It now polls every five minutes, never while the tab
+  is hidden, and a focus or visibility change refetches only when the last
+  fetch is older than 30 seconds.
 
 ### Security
 - **Python dependency advisories fixed (#1171).** aiohttp 3.14.5,

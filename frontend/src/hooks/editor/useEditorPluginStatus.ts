@@ -9,15 +9,18 @@ export interface PluginStatus {
 
 export type EditorPluginStatusMap = Record<string, PluginStatus>;
 
-const POLL_INTERVAL = 30_000; // 30 seconds
+const POLL_INTERVAL = 5 * 60_000;
+const MIN_REFETCH_GAP = 30_000;
 const DEFAULT_STATUS: EditorPluginStatusMap = {};
 
 /**
  * Periodically fetches the editor plugin availability status.
  *
  * Returns a map of plugin name -> {available, reason, message}.
- * Re-fetches immediately when the browser tab regains focus and
- * every 30 seconds while the component is mounted.
+ * Fetches on mount and every five minutes while the tab is visible. A
+ * hidden tab is never polled. Regaining focus or visibility refetches
+ * only when the last fetch is older than 30 seconds, which is the backend
+ * cache lifetime, so the AI server is not probed more often than that.
  */
 export function useEditorPluginStatus(): {
     status: EditorPluginStatusMap;
@@ -27,8 +30,10 @@ export function useEditorPluginStatus(): {
     const [status, setStatus] = useState<EditorPluginStatusMap>(DEFAULT_STATUS);
     const [loading, setLoading] = useState(true);
     const timer = useRef<number | null>(null);
+    const lastFetch = useRef(0);
 
     const fetch_ = useCallback(async () => {
+        lastFetch.current = Date.now();
         try {
             const data = await getStorage().editorPluginStatus.get();
             setStatus(data);
@@ -40,14 +45,22 @@ export function useEditorPluginStatus(): {
 
     useEffect(() => {
         fetch_();
-        timer.current = window.setInterval(fetch_, POLL_INTERVAL);
+        timer.current = window.setInterval(() => {
+            if (!document.hidden) fetch_();
+        }, POLL_INTERVAL);
 
-        const onFocus = () => fetch_();
-        window.addEventListener("focus", onFocus);
+        const refetchIfStale = () => {
+            if (document.hidden) return;
+            if (Date.now() - lastFetch.current < MIN_REFETCH_GAP) return;
+            fetch_();
+        };
+        window.addEventListener("focus", refetchIfStale);
+        document.addEventListener("visibilitychange", refetchIfStale);
 
         return () => {
             if (timer.current !== null) clearInterval(timer.current);
-            window.removeEventListener("focus", onFocus);
+            window.removeEventListener("focus", refetchIfStale);
+            document.removeEventListener("visibilitychange", refetchIfStale);
         };
     }, [fetch_]);
 
