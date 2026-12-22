@@ -203,6 +203,7 @@ export function useAiChapterReview(args: {
         }
         const es = new EventSource(`/api/ai/jobs/${jobId}/stream`);
         reviewEventSource.current = es;
+        let failureMessage: string | null = null;
         es.onmessage = (ev) => {
             try {
                 const parsed = JSON.parse(ev.data) as {
@@ -219,6 +220,9 @@ export function useAiChapterReview(args: {
                             ? parsed.data.download_url
                             : null;
                     setReviewDownloadUrl(url);
+                } else if (parsed.type === "review_error") {
+                    failureMessage =
+                        typeof parsed.data.error === "string" ? parsed.data.error : null;
                 } else if (parsed.type === "stream_end") {
                     es.close();
                     reviewEventSource.current = null;
@@ -231,6 +235,12 @@ export function useAiChapterReview(args: {
                             .then((payload) => {
                                 if (payload?.result?.review) {
                                     setAiReview(payload.result.review);
+                                } else if (failureMessage || payload?.status === "failed") {
+                                    notify.error(
+                                        failureMessage ||
+                                            payload?.error ||
+                                            t("ui.editor.ai_error", "AI nicht erreichbar"),
+                                    );
                                 }
                             })
                             .catch(() => {
