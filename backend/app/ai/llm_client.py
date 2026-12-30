@@ -18,6 +18,16 @@ from .providers import detect_provider
 
 logger = logging.getLogger(__name__)
 
+# --- Timeouts ----------------------------------------------------------------
+# Slow inference (e.g. a large model on modest hardware) regularly exceeds
+# the old flat 120s read timeout, and the uncaught ``httpx.ReadTimeout``
+# surfaced as an opaque 500 instead of a helpful error. Keep the connect
+# phase short (a dead server must fail fast), give the read phase ample
+# head-room for slow-but-valid generations, and convert any
+# ``httpx.TimeoutException`` into an ``LLMError`` so callers get a clean
+# 502 with an actionable message.
+DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=5.0)
+
 
 def _looks_like_api_key_error(detail: str) -> bool:
     """Heuristic: does this error message indicate a missing/invalid API key?
@@ -119,13 +129,21 @@ class LLMClient:
                     f"{self.base_url}/chat/completions",
                     json=payload,
                     headers=headers,
-                    timeout=120.0,
+                    timeout=DEFAULT_TIMEOUT,
                 )
             except httpx.ConnectError as e:
                 raise LLMError(
                     f"KI-Server nicht erreichbar ({self.base_url}). "
                     "Starte LMStudio oder Ollama, oder deaktiviere die KI-Funktion "
                     "in Einstellungen > App > AI."
+                ) from e
+            except httpx.TimeoutException as e:
+                raise LLMError(
+                    f"KI-Server hat zu lange geantwortet "
+                    f"({self.base_url}). Die Antwort dauert vermutlich länger "
+                    f"als {int(DEFAULT_TIMEOUT.read)}s. Wähle ein kleineres "
+                    f"oder schnelleres Modell, reduziere die Max-Tokens, oder "
+                    f"verwende einen leistungsstärkeren Server."
                 ) from e
 
             if response.status_code == 401:
@@ -199,12 +217,18 @@ class LLMClient:
                     f"{self.base_url}/messages",
                     json=payload,
                     headers=headers,
-                    timeout=120.0,
+                    timeout=DEFAULT_TIMEOUT,
                 )
             except httpx.ConnectError as e:
                 raise LLMError(
                     f"KI-Server nicht erreichbar ({self.base_url}). "
                     "Prüfe die Anthropic API-Verbindung."
+                ) from e
+            except httpx.TimeoutException as e:
+                raise LLMError(
+                    f"KI-Server hat zu lange geantwortet "
+                    f"({self.base_url}). Die Antwort dauert vermutlich länger "
+                    f"als {int(DEFAULT_TIMEOUT.read)}s."
                 ) from e
 
             if response.status_code == 401:
