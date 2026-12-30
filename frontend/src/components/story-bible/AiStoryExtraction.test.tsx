@@ -3,7 +3,7 @@ import {render, screen, fireEvent, waitFor} from "@testing-library/react";
 
 import AiStoryExtraction from "./AiStoryExtraction";
 import {FeatureTestProvider} from "../../features/FeatureTestProvider";
-import {applyStoryBible, extractStoryBible, type StoryBibleExtraction} from "../../ai/storyExtraction";
+import {applyStoryBible, extractStoryBible, type ExtractOptions, type StoryBibleExtraction} from "../../ai/storyExtraction";
 
 vi.mock("../../hooks/useI18n", () => ({
     useI18n: () => ({
@@ -109,7 +109,7 @@ describe("AiStoryExtraction happy path", () => {
     });
 
     it("renders batches live as they complete", async () => {
-        mockExtract.mockImplementation(async (_bookId: string, opts: {onBatch?: (snapshot: StoryBibleExtraction) => void}) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             // First batch resolves, then the (single-batch) run finishes.
             opts?.onBatch?.({
                 kind: "story-bible",
@@ -141,7 +141,7 @@ describe("AiStoryExtraction happy path", () => {
 
     it("keeps partial results reviewable + applicable after a mid-run failure", async () => {
         const {notify} = await import("../../utils/platform/notify");
-        mockExtract.mockImplementation(async (_bookId: string, opts: {onBatch?: (snapshot: StoryBibleExtraction) => void}) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             // Batch 1 succeeds, batch 2 blows up.
             opts?.onBatch?.({
                 kind: "story-bible",
