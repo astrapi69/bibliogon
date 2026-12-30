@@ -3,7 +3,7 @@ import {render, screen, fireEvent, waitFor} from "@testing-library/react";
 
 import AiStoryExtraction from "./AiStoryExtraction";
 import {FeatureTestProvider} from "../../features/FeatureTestProvider";
-import {applyStoryBible, extractStoryBible, type StoryBibleExtraction} from "../../ai/storyExtraction";
+import {applyStoryBible, extractStoryBible, type ExtractOptions, type StoryBibleExtraction} from "../../ai/storyExtraction";
 
 vi.mock("../../hooks/useI18n", () => ({
     useI18n: () => ({
@@ -106,5 +106,78 @@ describe("AiStoryExtraction happy path", () => {
         // The selected set carried the pre-checked item.
         const passedSelection = mockApply.mock.calls[0][2] as ReadonlySet<string>;
         expect(passedSelection.has("e0")).toBe(true);
+    });
+
+    it("renders batches live as they complete", async () => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            // First batch resolves, then the (single-batch) run finishes.
+            opts?.onBatch?.({
+                kind: "story-bible",
+                entities: [],
+                relationships: [],
+                existingByName: {},
+                existingRelations: {},
+                items: [{key: "e0", badgeKey: "ui.ai_extraction.badge.character", title: "Elias", detail: "Hauptfigur"}],
+                notes: [],
+                tokens: 0,
+            });
+            return sampleExtraction;
+        });
+
+        render(
+            <FeatureTestProvider mode="api" hasAiKey={true}>
+                <AiStoryExtraction bookId="b1" target="story-bible" onApplied={vi.fn()} />
+            </FeatureTestProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ai-story-extraction-trigger"));
+
+        // The batch-emitted item shows up (the happy-path dialog flow).
+        await screen.findByTestId("ai-story-extraction-item-e0");
+        // and `onBatch` was actually wired into the extraction call.
+        const opts = mockExtract.mock.calls[0][1] as {onBatch?: unknown};
+        expect(typeof opts?.onBatch).toBe("function");
+    });
+
+    it("keeps partial results reviewable + applicable after a mid-run failure", async () => {
+        const {notify} = await import("../../utils/platform/notify");
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            // Batch 1 succeeds, batch 2 blows up.
+            opts?.onBatch?.({
+                kind: "story-bible",
+                entities: [],
+                relationships: [],
+                existingByName: {},
+                existingRelations: {},
+                items: [{key: "e0", badgeKey: "ui.ai_extraction.badge.character", title: "Elias", detail: "Hauptfigur"}],
+                notes: [],
+                tokens: 0,
+            });
+            throw new Error("backend 502");
+        });
+        const onApplied = vi.fn();
+
+        render(
+            <FeatureTestProvider mode="api" hasAiKey={true}>
+                <AiStoryExtraction bookId="b1" target="story-bible" onApplied={onApplied} />
+            </FeatureTestProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ai-story-extraction-trigger"));
+
+        // Error toast shown, but the dialog stays open with the partial item.
+        await waitFor(() => {
+            expect(notify.error).toHaveBeenCalled();
+        });
+        await screen.findByTestId("ai-story-extraction-partial");
+        expect(screen.getByTestId("ai-story-extraction-item-e0")).toBeInTheDocument();
+
+        // The partial result is applicable.
+        mockApply.mockResolvedValue(1);
+        fireEvent.click(screen.getByTestId("ai-story-extraction-apply"));
+        await waitFor(() => {
+            expect(mockApply).toHaveBeenCalledTimes(1);
+            expect(onApplied).toHaveBeenCalledTimes(1);
+        });
     });
 });
