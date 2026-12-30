@@ -22,6 +22,8 @@
       "description": "L'IA analyse le texte du livre. Vérifiez les suggestions avant de les appliquer.",
       "progress": "Analyse du chapitre {current}/{total}…",
       "analyzing": "Analyse du texte du livre…",
+      "finished": "Terminé – {current}/{total} sections analysées.",
+      "items_found": "{count} suggestions trouvées.",
       "empty": "Aucune suggestion trouvée.",
       "existing_hint": "Déjà présent",
       "notes_title": "Remarques",

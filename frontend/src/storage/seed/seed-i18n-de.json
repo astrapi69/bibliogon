@@ -22,6 +22,8 @@
       "description": "Die KI analysiert den Buchtext. Prüfe die Vorschläge, bevor du sie übernimmst.",
       "progress": "Analysiere Kapitel {current}/{total}…",
       "analyzing": "Buchtext wird analysiert…",
+      "finished": "Fertig – {current}/{total} Abschnitte analysiert.",
+      "items_found": "{count} Vorschläge gefunden.",
       "empty": "Keine Vorschläge gefunden.",
       "existing_hint": "Bereits vorhanden",
       "notes_title": "Hinweise",

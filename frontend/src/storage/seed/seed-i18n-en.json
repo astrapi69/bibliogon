@@ -22,6 +22,8 @@
       "description": "The AI analyses your book text. Review the suggestions before applying them.",
       "progress": "Analysing chapter {current}/{total}…",
       "analyzing": "Analysing book text…",
+      "finished": "Done – {current}/{total} sections analysed.",
+      "items_found": "{count} suggestions found.",
       "empty": "No suggestions found.",
       "existing_hint": "Already exists",
       "notes_title": "Notes",

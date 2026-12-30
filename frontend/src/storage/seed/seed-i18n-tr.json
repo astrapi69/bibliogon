@@ -22,6 +22,8 @@
       "description": "Yapay zeka kitap metnini analiz eder. Uygulamadan önce önerileri gözden geçirin.",
       "progress": "Bölüm {current}/{total} analiz ediliyor…",
       "analyzing": "Kitap metni analiz ediliyor…",
+      "finished": "Tamamlandı – {current}/{total} bölüm analiz edildi.",
+      "items_found": "{count} öneri bulundu.",
       "empty": "Öneri bulunamadı.",
       "existing_hint": "Zaten var",
       "notes_title": "Notlar",

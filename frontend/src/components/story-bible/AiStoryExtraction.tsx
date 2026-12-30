@@ -53,6 +53,8 @@ export default function AiStoryExtraction({
     const [open, setOpen] = useState(false);
     const [running, setRunning] = useState(false);
     const [progress, setProgress] = useState<{current: number; total: number} | null>(null);
+    /** Set once the run (successfully or not) has finished. */
+    const [finished, setFinished] = useState(false);
     const [extraction, setExtraction] = useState<Extraction | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [applying, setApplying] = useState(false);
@@ -81,6 +83,7 @@ export default function AiStoryExtraction({
     const handleStart = async (): Promise<void> => {
         setOpen(true);
         setRunning(true);
+        setFinished(false);
         setExtraction(null);
         setSelected(new Set());
         setProgress(null);
@@ -130,7 +133,7 @@ export default function AiStoryExtraction({
             notify.error(errorMessage(err), err);
         } finally {
             setRunning(false);
-            setProgress(null);
+            setFinished(true);
         }
     };
 
@@ -199,6 +202,7 @@ export default function AiStoryExtraction({
                 onOpenChange={(next) => {
                     if (!next && !applying && !running) {
                         setOpen(false);
+                        setFinished(false);
                         setExtraction(null);
                         setSelected(new Set());
                         setFailed(false);
@@ -221,6 +225,7 @@ export default function AiStoryExtraction({
                                     onClick={() => {
                                         if (!applying && !running) {
                                             setOpen(false);
+                                            setFinished(false);
                                             setExtraction(null);
                                             setSelected(new Set());
                                             setFailed(false);
@@ -240,25 +245,77 @@ export default function AiStoryExtraction({
                             )}
                         </Dialog.Description>
 
-                        {running && (
-                            <div
-                                className="mt-3 flex items-center justify-center gap-2 p-4 text-muted-foreground"
-                                data-testid="ai-story-extraction-progress"
-                            >
-                                <Loader2 size={16} className="spin" />
-                                <span>
-                                    {progress
-                                        ? t(
-                                              "ui.ai_extraction.progress",
-                                              "Analysiere Kapitel {current}/{total}…",
-                                          )
-                                              .replace("{current}", String(progress.current))
-                                              .replace("{total}", String(progress.total))
-                                        : t(
-                                              "ui.ai_extraction.analyzing",
-                                              "Buchtext wird analysiert…",
-                                          )}
-                                </span>
+                        {(running || finished) && (
+                            <div className="mt-3 p-4" data-testid="ai-story-extraction-progress">
+                                <div className="flex items-center justify-center gap-2 text-muted-foreground">
+                                    {running ? (
+                                        <Loader2 size={16} className="spin" />
+                                    ) : (
+                                        <span
+                                            className={
+                                                failed
+                                                    ? "text-amber-500"
+                                                    : "text-emerald-500"
+                                            }
+                                            aria-hidden
+                                        >
+                                            {failed ? "⚠" : "✓"}
+                                        </span>
+                                    )}
+                                    <span>
+                                        {progress
+                                            ? t(
+                                                  running
+                                                      ? "ui.ai_extraction.progress"
+                                                      : "ui.ai_extraction.finished",
+                                                  running
+                                                      ? "Analysiere Kapitel {current}/{total}…"
+                                                      : "Fertig – {current}/{total} Abschnitte analysiert.",
+                                              )
+                                                  .replace("{current}", String(progress.current))
+                                                  .replace("{total}", String(progress.total))
+                                            : t(
+                                                  "ui.ai_extraction.analyzing",
+                                                  "Buchtext wird analysiert…",
+                                              )}
+                                    </span>
+                                </div>
+                                {progress && (
+                                    <div
+                                        className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+                                        role="progressbar"
+                                        aria-valuenow={Math.round(
+                                            (progress.current / progress.total) * 100,
+                                        )}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        data-testid="ai-story-extraction-progress-bar"
+                                    >
+                                        <div
+                                            className={
+                                                failed
+                                                    ? "h-full bg-amber-500 transition-all"
+                                                    : "h-full bg-primary transition-all"
+                                            }
+                                            style={{
+                                                width: `${Math.round(
+                                                    (progress.current / progress.total) * 100,
+                                                )}%`,
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                                {extraction && extraction.items.length > 0 && (
+                                    <div
+                                        className="mt-2 text-center text-xs text-muted-foreground"
+                                        data-testid="ai-story-extraction-items-count"
+                                    >
+                                        {t(
+                                            "ui.ai_extraction.items_found",
+                                            "{count} Vorschläge gefunden.",
+                                        ).replace("{count}", String(extraction.items.length))}
+                                    </div>
+                                )}
                             </div>
                         )}
 
@@ -351,6 +408,7 @@ export default function AiStoryExtraction({
                                         className="btn btn-secondary"
                                         onClick={() => {
                                             setOpen(false);
+                                            setFinished(false);
                                             setExtraction(null);
                                         }}
                                         disabled={applying || running}

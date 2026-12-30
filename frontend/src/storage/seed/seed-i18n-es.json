@@ -22,6 +22,8 @@
       "description": "La IA analiza el texto del libro. Revisa las sugerencias antes de aplicarlas.",
       "progress": "Analizando capítulo {current}/{total}…",
       "analyzing": "Analizando el texto del libro…",
+      "finished": "Listo – se analizaron {current}/{total} secciones.",
+      "items_found": "Se encontraron {count} sugerencias.",
       "empty": "No se encontraron sugerencias.",
       "existing_hint": "Ya existe",
       "notes_title": "Notas",
