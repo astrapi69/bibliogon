@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, BookDetail } from "../../api/client";
 import { aiChat, getAiConfig, isAiConfigured } from "../../ai/llmClient";
 import { buildMarketingMessages } from "../../ai/marketingPrompts";
+import { repairUnescapedQuotes } from "../../ai/jsonRepair";
 import { notify } from "../../utils/platform/notify";
 import { useI18n } from "../useI18n";
 import { type EditorPluginStatusMap, isPluginAvailable } from "../editor/useEditorPluginStatus";
@@ -89,22 +90,23 @@ export function useBookMetadataAi({
                   ).content
                 : (await api.ai.generateMarketing(req)).content;
             if (field === "keywords") {
-                try {
-                    const parsed = JSON.parse(content);
-                    if (Array.isArray(parsed)) {
-                        setKeywords(parsed.map(String).filter(Boolean));
-                        notify.success(
-                            t("ui.metadata.ai_keywords_generated", "Keywords generiert"),
-                        );
-                    } else {
-                        notify.error(
-                            t("ui.metadata.ai_generate_error", "AI-Generierung fehlgeschlagen"),
-                        );
+                const parseKeywords = (text: string): string[] | null => {
+                    try {
+                        const parsed = JSON.parse(text);
+                        return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : null;
+                    } catch {
+                        return null;
                     }
-                } catch {
-                    notify.error(
-                        t("ui.metadata.ai_generate_error", "AI-Generierung fehlgeschlagen"),
-                    );
+                };
+                // Some models leave `"` unescaped inside a keyword, which
+                // invalidates the whole array. Repair and retry once.
+                let keywords = parseKeywords(content);
+                if (keywords === null) keywords = parseKeywords(repairUnescapedQuotes(content));
+                if (keywords !== null) {
+                    setKeywords(keywords);
+                    notify.success(t("ui.metadata.ai_keywords_generated", "Keywords generiert"));
+                } else {
+                    notify.error(t("ui.metadata.ai_generate_error", "AI-Generierung fehlgeschlagen"));
                 }
             } else {
                 set(field, content || "");

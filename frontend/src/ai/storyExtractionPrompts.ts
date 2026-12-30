@@ -65,7 +65,9 @@ export function buildStoryBibleMessages(
     "prose, no Markdown code fences, no comments. Use real UTF-8 characters. " +
     `Write every human-readable value (name, description) in ${lang}. Only ` +
     "report elements that genuinely appear in the text; never invent. When a " +
-    "category has no entries, return an empty array for it.";
+    "category has no entries, return an empty array for it. " +
+    "If a value contains a double-quote character, escape it as \\\" — a raw " +
+    'unescaped double quote inside a string value is invalid JSON.';
   const user = [
     "Analyse the following manuscript and extract its Story Bible.",
     "",

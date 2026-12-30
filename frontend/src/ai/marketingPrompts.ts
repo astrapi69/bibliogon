@@ -56,6 +56,7 @@ Rules:
 - Focus on what readers would search for.
 - Include genre terms, theme terms, and comparable-title terms.
 - No duplicates, no single-character entries.
+- If a keyword contains a double-quote character, escape it as \\".
 - Write keywords in {language}.`,
 };
 
