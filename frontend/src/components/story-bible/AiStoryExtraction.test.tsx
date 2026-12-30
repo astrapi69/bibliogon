@@ -1,9 +1,9 @@
 import {describe, it, expect, beforeEach, vi} from "vitest";
-import {render, screen, fireEvent, waitFor} from "@testing-library/react";
+import {render, screen, fireEvent, waitFor, act} from "@testing-library/react";
 
 import AiStoryExtraction from "./AiStoryExtraction";
 import {FeatureTestProvider} from "../../features/FeatureTestProvider";
-import {applyStoryBible, extractStoryBible, type StoryBibleExtraction} from "../../ai/storyExtraction";
+import {applyStoryBible, extractStoryBible, type ExtractOptions, type StoryBibleExtraction} from "../../ai/storyExtraction";
 
 vi.mock("../../hooks/useI18n", () => ({
     useI18n: () => ({
@@ -79,7 +79,10 @@ describe("AiStoryExtraction gate", () => {
 
 describe("AiStoryExtraction happy path", () => {
     it("runs extraction, shows the preview, applies the selection (Happy-Path)", async () => {
-        mockExtract.mockResolvedValue(sampleExtraction);
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            opts?.onProgress?.(1, 1);
+            return sampleExtraction;
+        });
         mockApply.mockResolvedValue(1);
         const onApplied = vi.fn();
 
@@ -96,6 +99,11 @@ describe("AiStoryExtraction happy path", () => {
         await screen.findByTestId("ai-story-extraction-item-e0");
         expect(mockExtract).toHaveBeenCalledWith("b1", expect.anything());
 
+        // The finished state renders the (full) progress bar + a live item count.
+        const bar = await screen.findByTestId("ai-story-extraction-progress-bar");
+        expect(bar).toHaveAttribute("aria-valuenow", "100");
+        expect(screen.getByTestId("ai-story-extraction-items-count")).toHaveTextContent("1");
+
         // The non-existing item is pre-selected, so "Apply selected" is enabled.
         fireEvent.click(screen.getByTestId("ai-story-extraction-apply"));
 
@@ -106,5 +114,126 @@ describe("AiStoryExtraction happy path", () => {
         // The selected set carried the pre-checked item.
         const passedSelection = mockApply.mock.calls[0][2] as ReadonlySet<string>;
         expect(passedSelection.has("e0")).toBe(true);
+    });
+
+    it("renders batches live as they complete", async () => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            // First batch resolves, then the (single-batch) run finishes.
+            opts?.onBatch?.({
+                kind: "story-bible",
+                entities: [],
+                relationships: [],
+                existingByName: {},
+                existingRelations: {},
+                items: [{key: "e0", badgeKey: "ui.ai_extraction.badge.character", title: "Elias", detail: "Hauptfigur"}],
+                notes: [],
+                tokens: 0,
+            });
+            return sampleExtraction;
+        });
+
+        render(
+            <FeatureTestProvider mode="api" hasAiKey={true}>
+                <AiStoryExtraction bookId="b1" target="story-bible" onApplied={vi.fn()} />
+            </FeatureTestProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ai-story-extraction-trigger"));
+
+        // The batch-emitted item shows up (the happy-path dialog flow).
+        await screen.findByTestId("ai-story-extraction-item-e0");
+        // and `onBatch` was actually wired into the extraction call.
+        const opts = mockExtract.mock.calls[0][1] as {onBatch?: unknown};
+        expect(typeof opts?.onBatch).toBe("function");
+    });
+
+    it("keeps partial results reviewable + applicable after a mid-run failure", async () => {
+        const {notify} = await import("../../utils/platform/notify");
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            // Batch 1 succeeds, batch 2 blows up.
+            opts?.onProgress?.(1, 2);
+            opts?.onBatch?.({
+                kind: "story-bible",
+                entities: [],
+                relationships: [],
+                existingByName: {},
+                existingRelations: {},
+                items: [{key: "e0", badgeKey: "ui.ai_extraction.badge.character", title: "Elias", detail: "Hauptfigur"}],
+                notes: [],
+                tokens: 0,
+            });
+            throw new Error("backend 502");
+        });
+        const onApplied = vi.fn();
+
+        render(
+            <FeatureTestProvider mode="api" hasAiKey={true}>
+                <AiStoryExtraction bookId="b1" target="story-bible" onApplied={onApplied} />
+            </FeatureTestProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ai-story-extraction-trigger"));
+
+        // Error toast shown, but the dialog stays open with the partial item.
+        await waitFor(() => {
+            expect(notify.error).toHaveBeenCalled();
+        });
+        await screen.findByTestId("ai-story-extraction-partial");
+        expect(screen.getByTestId("ai-story-extraction-item-e0")).toBeInTheDocument();
+
+        // Finished state: the bar shows the completed batch (1 of 2) after the failure.
+        const bar = screen.getByTestId("ai-story-extraction-progress-bar");
+        expect(bar).toHaveAttribute("aria-valuenow", "50");
+
+        // The partial result is applicable.
+        mockApply.mockResolvedValue(1);
+        fireEvent.click(screen.getByTestId("ai-story-extraction-apply"));
+        await waitFor(() => {
+            expect(mockApply).toHaveBeenCalledTimes(1);
+            expect(onApplied).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it("shows a live progress bar + item count while batches complete", async () => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
+            opts?.onProgress?.(1, 2);
+            act(() => {
+                opts?.onBatch?.({
+                    kind: "story-bible",
+                    entities: [],
+                    relationships: [],
+                    existingByName: {},
+                    existingRelations: {},
+                    items: [{key: "e0", badgeKey: "ui.ai_extraction.badge.character", title: "Elias", detail: "Hauptfigur"}],
+                    notes: [],
+                    tokens: 0,
+                });
+            });
+            opts?.onProgress?.(2, 2);
+            act(() => {
+                opts?.onBatch?.({
+                    ...sampleExtraction,
+                    items: [...sampleExtraction.items, {key: "e1", badgeKey: "ui.ai_extraction.badge.character", title: "Lena", detail: "Nebenfigur"}],
+                });
+            });
+            return {
+                ...sampleExtraction,
+                items: [...sampleExtraction.items, {key: "e1", badgeKey: "ui.ai_extraction.badge.character", title: "Lena", detail: "Nebenfigur"}],
+            };
+        });
+
+        render(
+            <FeatureTestProvider mode="api" hasAiKey={true}>
+                <AiStoryExtraction bookId="b1" target="story-bible" onApplied={vi.fn()} />
+            </FeatureTestProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ai-story-extraction-trigger"));
+
+        await screen.findByTestId("ai-story-extraction-item-e1");
+
+        // Finished state: bar is at 100% and the count reflects both batches.
+        expect(screen.getByTestId("ai-story-extraction-progress-bar")).toHaveAttribute("aria-valuenow", "100");
+        expect(screen.getByTestId("ai-story-extraction-items-count")).toHaveTextContent("2");
     });
 });

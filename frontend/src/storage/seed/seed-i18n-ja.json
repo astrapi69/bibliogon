@@ -22,6 +22,8 @@
       "description": "AI が本文を分析します。適用する前に提案を確認してください。",
       "progress": "第{current}/{total}章を分析中…",
       "analyzing": "本文を分析中…",
+      "finished": "完了 – {current}/{total}セクションを分析しました。",
+      "items_found": "{count}件の提案が見つかりました。",
       "empty": "提案が見つかりませんでした。",
       "existing_hint": "既に存在します",
       "notes_title": "メモ",

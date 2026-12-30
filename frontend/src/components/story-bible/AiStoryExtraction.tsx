@@ -53,9 +53,14 @@ export default function AiStoryExtraction({
     const [open, setOpen] = useState(false);
     const [running, setRunning] = useState(false);
     const [progress, setProgress] = useState<{current: number; total: number} | null>(null);
+    /** Set once the run (successfully or not) has finished. */
+    const [finished, setFinished] = useState(false);
     const [extraction, setExtraction] = useState<Extraction | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [applying, setApplying] = useState(false);
+    /** Set when a mid-run failure left us with partial results that are still
+     *  reviewable/applicable. */
+    const [failed, setFailed] = useState(false);
 
     const buttonLabel =
         triggerLabel ??
@@ -78,24 +83,57 @@ export default function AiStoryExtraction({
     const handleStart = async (): Promise<void> => {
         setOpen(true);
         setRunning(true);
+        setFinished(false);
         setExtraction(null);
+        setSelected(new Set());
         setProgress(null);
-        const onProgress = (current: number, total: number): void => setProgress({current, total});
+        setFailed(false);
+
+        /** Keep the live preview in sync with each completed batch. Newly
+         *  discovered (non-existing) items are pre-selected so "apply all"
+         *  works as soon as any results are in. */
+        const onBatch = (snapshot: Extraction): void => {
+            setExtraction(snapshot);
+            setSelected(
+                (prev) =>
+                    new Set([
+                        ...prev,
+                        ...snapshot.items
+                            .filter((item) => !item.existing)
+                            .map((item) => item.key),
+                    ]),
+            );
+        };
+
         try {
             const result =
                 target === "story-bible"
-                    ? await extractStoryBible(bookId, {onProgress})
-                    : await extractStoryboard(bookId, {onProgress});
+                    ? await extractStoryBible(bookId, {
+                          onProgress: (current, total) => setProgress({current, total}),
+                          onBatch,
+                      })
+                    : await extractStoryboard(bookId, {
+                          onProgress: (current, total) => setProgress({current, total}),
+                          onBatch,
+                      });
             setExtraction(result);
+            // Final pre-selection (union, so items only surfaced here are
+            // covered too).
             setSelected(
-                new Set(result.items.filter((item) => !item.existing).map((item) => item.key)),
+                (prev) =>
+                    new Set([
+                        ...prev,
+                        ...result.items
+                            .filter((item) => !item.existing)
+                            .map((item) => item.key),
+                    ]),
             );
         } catch (err) {
+            setFailed(true);
             notify.error(errorMessage(err), err);
-            setOpen(false);
         } finally {
             setRunning(false);
-            setProgress(null);
+            setFinished(true);
         }
     };
 
@@ -127,6 +165,8 @@ export default function AiStoryExtraction({
             onApplied();
             setOpen(false);
             setExtraction(null);
+            setSelected(new Set());
+            setFailed(false);
         } catch (err) {
             notify.error(errorMessage(err), err);
         } finally {
@@ -162,7 +202,10 @@ export default function AiStoryExtraction({
                 onOpenChange={(next) => {
                     if (!next && !applying && !running) {
                         setOpen(false);
+                        setFinished(false);
                         setExtraction(null);
+                        setSelected(new Set());
+                        setFailed(false);
                     }
                 }}
             >
@@ -182,7 +225,10 @@ export default function AiStoryExtraction({
                                     onClick={() => {
                                         if (!applying && !running) {
                                             setOpen(false);
+                                            setFinished(false);
                                             setExtraction(null);
+                                            setSelected(new Set());
+                                            setFailed(false);
                                         }
                                     }}
                                     aria-label={t("ui.common.close", "Schließen")}
@@ -199,25 +245,90 @@ export default function AiStoryExtraction({
                             )}
                         </Dialog.Description>
 
-                        {running && (
+                        {(running || finished) && (
+                            <div className="mt-3 p-4" data-testid="ai-story-extraction-progress">
+                                <div className="flex items-center justify-center gap-2 text-muted-foreground">
+                                    {running ? (
+                                        <Loader2 size={16} className="spin" />
+                                    ) : (
+                                        <span
+                                            className={
+                                                failed
+                                                    ? "text-amber-500"
+                                                    : "text-emerald-500"
+                                            }
+                                            aria-hidden
+                                        >
+                                            {failed ? "⚠" : "✓"}
+                                        </span>
+                                    )}
+                                    <span>
+                                        {progress
+                                            ? t(
+                                                  running
+                                                      ? "ui.ai_extraction.progress"
+                                                      : "ui.ai_extraction.finished",
+                                                  running
+                                                      ? "Analysiere Kapitel {current}/{total}…"
+                                                      : "Fertig – {current}/{total} Abschnitte analysiert.",
+                                              )
+                                                  .replace("{current}", String(progress.current))
+                                                  .replace("{total}", String(progress.total))
+                                            : t(
+                                                  "ui.ai_extraction.analyzing",
+                                                  "Buchtext wird analysiert…",
+                                              )}
+                                    </span>
+                                </div>
+                                {progress && (
+                                    <div
+                                        className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+                                        role="progressbar"
+                                        aria-valuenow={Math.round(
+                                            (progress.current / progress.total) * 100,
+                                        )}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        data-testid="ai-story-extraction-progress-bar"
+                                    >
+                                        <div
+                                            className={
+                                                failed
+                                                    ? "h-full bg-amber-500 transition-all"
+                                                    : "h-full bg-primary transition-all"
+                                            }
+                                            style={{
+                                                width: `${Math.round(
+                                                    (progress.current / progress.total) * 100,
+                                                )}%`,
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                                {extraction && extraction.items.length > 0 && (
+                                    <div
+                                        className="mt-2 text-center text-xs text-muted-foreground"
+                                        data-testid="ai-story-extraction-items-count"
+                                    >
+                                        {t(
+                                            "ui.ai_extraction.items_found",
+                                            "{count} Vorschläge gefunden.",
+                                        ).replace("{count}", String(extraction.items.length))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {failed && extraction && extraction.items.length > 0 && (
                             <div
-                                className="mt-3 flex items-center justify-center gap-2 p-4 text-muted-foreground"
-                                data-testid="ai-story-extraction-progress"
+                                className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+                                data-testid="ai-story-extraction-partial"
                             >
-                                <Loader2 size={16} className="spin" />
-                                <span>
-                                    {progress
-                                        ? t(
-                                              "ui.ai_extraction.progress",
-                                              "Analysiere Kapitel {current}/{total}…",
-                                          )
-                                              .replace("{current}", String(progress.current))
-                                              .replace("{total}", String(progress.total))
-                                        : t(
-                                              "ui.ai_extraction.analyzing",
-                                              "Buchtext wird analysiert…",
-                                          )}
-                                </span>
+                                {t(
+                                    "ui.ai_extraction.partial",
+                                    "Die Generierung ist an einer Stelle fehlgeschlagen. " +
+                                        "Die bisher gefundenen Vorschläge kannst du trotzdem übernehmen.",
+                                )}
                             </div>
                         )}
 
@@ -230,7 +341,7 @@ export default function AiStoryExtraction({
                             </div>
                         )}
 
-                        {!running && extraction && extraction.items.length > 0 && (
+                        {extraction && extraction.items.length > 0 && (
                             <>
                                 <ul
                                     className="mt-3 flex max-h-[50vh] flex-col gap-1 overflow-y-auto"
@@ -297,35 +408,40 @@ export default function AiStoryExtraction({
                                         className="btn btn-secondary"
                                         onClick={() => {
                                             setOpen(false);
+                                            setFinished(false);
                                             setExtraction(null);
                                         }}
-                                        disabled={applying}
+                                        disabled={applying || running}
                                         data-testid="ai-story-extraction-cancel"
                                     >
                                         {t("ui.ai_extraction.cancel", "Abbrechen")}
                                     </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary"
-                                        onClick={() => void persist(applyAllKeys())}
-                                        disabled={applying}
-                                        data-testid="ai-story-extraction-apply-all"
-                                    >
-                                        {t("ui.ai_extraction.apply_all", "Alle übernehmen")}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-primary"
-                                        onClick={() => void persist(selected)}
-                                        disabled={applying || selected.size === 0}
-                                        data-testid="ai-story-extraction-apply"
-                                    >
-                                        {applying && <Loader2 size={14} className="spin" />}
-                                        {t(
-                                            "ui.ai_extraction.apply_selected",
-                                            "Ausgewählte übernehmen",
-                                        )}
-                                    </button>
+                                    {!running && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary"
+                                                onClick={() => void persist(applyAllKeys())}
+                                                disabled={applying}
+                                                data-testid="ai-story-extraction-apply-all"
+                                            >
+                                                {t("ui.ai_extraction.apply_all", "Alle übernehmen")}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-primary"
+                                                onClick={() => void persist(selected)}
+                                                disabled={applying || selected.size === 0}
+                                                data-testid="ai-story-extraction-apply"
+                                            >
+                                                {applying && <Loader2 size={14} className="spin" />}
+                                                {t(
+                                                    "ui.ai_extraction.apply_selected",
+                                                    "Ausgewählte übernehmen",
+                                                )}
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             </>
                         )}
