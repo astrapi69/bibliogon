@@ -3,7 +3,7 @@ import {render, screen, fireEvent, waitFor, act} from "@testing-library/react";
 
 import AiStoryExtraction from "./AiStoryExtraction";
 import {FeatureTestProvider} from "../../features/FeatureTestProvider";
-import {applyStoryBible, extractStoryBible, type StoryBibleExtraction} from "../../ai/storyExtraction";
+import {applyStoryBible, extractStoryBible, type ExtractOptions, type StoryBibleExtraction} from "../../ai/storyExtraction";
 
 vi.mock("../../hooks/useI18n", () => ({
     useI18n: () => ({
@@ -79,7 +79,7 @@ describe("AiStoryExtraction gate", () => {
 
 describe("AiStoryExtraction happy path", () => {
     it("runs extraction, shows the preview, applies the selection (Happy-Path)", async () => {
-        mockExtract.mockImplementation(async (_bookId: string, opts: {onProgress?: (c: number, t: number) => void}) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             opts?.onProgress?.(1, 1);
             return sampleExtraction;
         });
@@ -117,7 +117,7 @@ describe("AiStoryExtraction happy path", () => {
     });
 
     it("renders batches live as they complete", async () => {
-        mockExtract.mockImplementation(async (_bookId: string, opts: {onBatch?: (snapshot: StoryBibleExtraction) => void}) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             // First batch resolves, then the (single-batch) run finishes.
             opts?.onBatch?.({
                 kind: "story-bible",
@@ -149,10 +149,7 @@ describe("AiStoryExtraction happy path", () => {
 
     it("keeps partial results reviewable + applicable after a mid-run failure", async () => {
         const {notify} = await import("../../utils/platform/notify");
-        mockExtract.mockImplementation(async (_bookId: string, opts: {
-            onProgress?: (current: number, total: number) => void;
-            onBatch?: (snapshot: StoryBibleExtraction) => void;
-        }) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             // Batch 1 succeeds, batch 2 blows up.
             opts?.onProgress?.(1, 2);
             opts?.onBatch?.({
@@ -198,10 +195,7 @@ describe("AiStoryExtraction happy path", () => {
     });
 
     it("shows a live progress bar + item count while batches complete", async () => {
-        mockExtract.mockImplementation(async (_bookId: string, opts: {
-            onProgress?: (current: number, total: number) => void;
-            onBatch?: (snapshot: StoryBibleExtraction) => void;
-        }) => {
+        mockExtract.mockImplementation(async (_bookId: string, opts?: ExtractOptions) => {
             opts?.onProgress?.(1, 2);
             act(() => {
                 opts?.onBatch?.({
