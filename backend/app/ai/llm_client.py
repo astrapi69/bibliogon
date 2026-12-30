@@ -9,6 +9,7 @@ Default endpoints:
 - Ollama:   http://localhost:11434/v1
 """
 
+import json
 import logging
 from typing import Any
 
@@ -17,6 +18,21 @@ import httpx
 from .providers import detect_provider
 
 logger = logging.getLogger(__name__)
+
+
+def _sse_data(line: str) -> str:
+    """Return the JSON payload of a Server-Sent-Events line, or "".
+
+    Handles ``data: {...}`` events and the ``[DONE]`` sentinel (OpenAI
+    compatible). Non-data lines (comments, other event types) yield "".
+    """
+    line = line.strip()
+    if not line.startswith("data:"):
+        return ""
+    data = line[len("data:"):].strip()
+    if not data or data == "[DONE]":
+        return ""
+    return data
 
 # --- Timeouts ----------------------------------------------------------------
 # Slow inference (e.g. a large model on modest hardware) regularly exceeds
@@ -109,12 +125,18 @@ class LLMClient:
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
-        """Standard OpenAI Chat Completions format."""
+        """Standard OpenAI Chat Completions format (streamed).
+
+        Streams the completion (``stream: true``) and accumulates the SSE
+        chunks. With streaming, the read timeout applies to each chunk rather
+        than to the whole generation, so a slow model that keeps emitting
+        tokens does not hit a hard wall.
+        """
         payload: dict[str, Any] = {
             "model": model or self.model,
             "messages": messages,
             "temperature": temperature if temperature is not None else self.temperature,
-            "stream": False,
+            "stream": True,
         }
         if max_tokens or self.max_tokens:
             payload["max_tokens"] = max_tokens or self.max_tokens
@@ -125,12 +147,43 @@ class LLMClient:
 
         async with httpx.AsyncClient() as client:
             try:
-                response = await client.post(
+                async with client.stream(
+                    "POST",
                     f"{self.base_url}/chat/completions",
                     json=payload,
                     headers=headers,
                     timeout=DEFAULT_TIMEOUT,
-                )
+                ) as response:
+                    if response.status_code == 401:
+                        raise LLMError("API-Schlüssel ungültig oder fehlend.")
+                    if response.status_code == 429:
+                        raise LLMError("Rate Limit erreicht. Bitte warten.")
+                    if not response.is_success:
+                        body = (await response.aread()).decode("utf-8", "replace")
+                        if response.status_code in (400, 403) and _looks_like_api_key_error(body):
+                            raise LLMError("API-Schlüssel ungültig oder fehlend.")
+                        raise LLMError(f"LLM API error: {response.status_code} {body[:200]}")
+
+                    content_parts: list[str] = []
+                    model_name = model or self.model
+                    usage: dict[str, Any] = {}
+                    async for line in response.aiter_lines():
+                        data = _sse_data(line)
+                        if not data:
+                            continue
+                        try:
+                            chunk = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if chunk.get("model"):
+                            model_name = chunk["model"]
+                        if chunk.get("usage"):
+                            usage = chunk["usage"]
+                        choice = (chunk.get("choices") or [{}])[0]
+                        delta = (choice.get("delta") or {}).get("content")
+                        if delta:
+                            content_parts.append(delta)
+
             except httpx.ConnectError as e:
                 raise LLMError(
                     f"KI-Server nicht erreichbar ({self.base_url}). "
@@ -145,27 +198,16 @@ class LLMClient:
                     f"oder schnelleres Modell, reduziere die Max-Tokens, oder "
                     f"verwende einen leistungsstärkeren Server."
                 ) from e
+            except LLMError:
+                raise
 
-            if response.status_code == 401:
-                raise LLMError("API-Schlüssel ungültig oder fehlend.")
-            if response.status_code == 429:
-                raise LLMError("Rate Limit erreicht. Bitte warten.")
-            if not response.is_success:
-                if response.status_code in (400, 403) and _looks_like_api_key_error(response.text):
-                    raise LLMError("API-Schlüssel ungültig oder fehlend.")
-                raise LLMError(f"LLM API error: {response.status_code} {response.text[:200]}")
-
-            result = response.json()
-
-        choices = result.get("choices", [])
-        if not choices:
+        content = "".join(content_parts).strip()
+        if not content:
             raise LLMError("No response from LLM")
-
-        content = choices[0].get("message", {}).get("content", "").strip()
         return {
             "content": content,
-            "model": result.get("model", model or self.model),
-            "usage": result.get("usage", {}),
+            "model": model_name,
+            "usage": usage,
         }
 
     async def _chat_anthropic(
@@ -201,6 +243,7 @@ class LLMClient:
             "messages": conversation,
             "max_tokens": resolved_max,
             "temperature": resolved_temp,
+            "stream": True,
         }
         if system_text:
             payload["system"] = system_text
@@ -213,12 +256,43 @@ class LLMClient:
 
         async with httpx.AsyncClient() as client:
             try:
-                response = await client.post(
+                async with client.stream(
+                    "POST",
                     f"{self.base_url}/messages",
                     json=payload,
-                    headers=headers,
+                    headers={**headers, "Accept": "text/event-stream"},
                     timeout=DEFAULT_TIMEOUT,
-                )
+                ) as response:
+                    if response.status_code == 401:
+                        raise LLMError("API-Schlüssel ungültig oder fehlend.")
+                    if response.status_code == 429:
+                        raise LLMError("Rate Limit erreicht. Bitte warten.")
+                    if not response.is_success:
+                        body = (await response.aread()).decode("utf-8", "replace")
+                        raise LLMError(f"Anthropic API error: {response.status_code} {body[:200]}")
+
+                    text_parts: list[str] = []
+                    anthropic_usage: dict[str, Any] = {}
+                    async for line in response.aiter_lines():
+                        data = _sse_data(line)
+                        if not data:
+                            continue
+                        try:
+                            event = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if event.get("type") == "content_block_delta":
+                            delta = (event.get("delta") or {}).get("text")
+                            if delta:
+                                text_parts.append(delta)
+                        # Usage may be top-level (``message_delta``) or nested
+                        # under ``message`` (``message_start``).
+                        for candidate in (event.get("usage"), (event.get("message") or {}).get("usage")):
+                            if isinstance(candidate, dict):
+                                for key in ("input_tokens", "output_tokens"):
+                                    if candidate.get(key):
+                                        anthropic_usage[key] = candidate[key]
+
             except httpx.ConnectError as e:
                 raise LLMError(
                     f"KI-Server nicht erreichbar ({self.base_url}). "
@@ -230,25 +304,14 @@ class LLMClient:
                     f"({self.base_url}). Die Antwort dauert vermutlich länger "
                     f"als {int(DEFAULT_TIMEOUT.read)}s."
                 ) from e
+            except LLMError:
+                raise
 
-            if response.status_code == 401:
-                raise LLMError("API-Schlüssel ungültig oder fehlend.")
-            if response.status_code == 429:
-                raise LLMError("Rate Limit erreicht. Bitte warten.")
-            if not response.is_success:
-                raise LLMError(f"Anthropic API error: {response.status_code} {response.text[:200]}")
-
-            result = response.json()
-
-        # Extract text from Anthropic content blocks
-        content_blocks = result.get("content", [])
-        text_parts = [
-            block.get("text", "") for block in content_blocks if block.get("type") == "text"
-        ]
-        content = "\n".join(text_parts).strip()
+        content = "".join(text_parts).strip()
+        if not content:
+            raise LLMError("No response from LLM")
 
         # Map Anthropic usage to OpenAI-style usage
-        anthropic_usage = result.get("usage", {})
         usage = {
             "prompt_tokens": anthropic_usage.get("input_tokens", 0),
             "completion_tokens": anthropic_usage.get("output_tokens", 0),
@@ -259,7 +322,7 @@ class LLMClient:
 
         return {
             "content": content,
-            "model": result.get("model", resolved_model),
+            "model": resolved_model,
             "usage": usage,
         }
 
