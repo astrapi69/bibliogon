@@ -145,6 +145,16 @@ export interface StoryboardExtraction {
 
 export type Extraction = StoryBibleExtraction | StoryboardExtraction;
 
+/** Options shared by both extractors.
+ *
+ * `onBatch` receives a fully-formed {@link Extraction} snapshot after every
+ * completed AI round-trip, so a UI can render (or apply) the proposals as
+ * they arrive and keep whatever was found if a later round-trip fails. */
+export interface ExtractOptions {
+    onProgress?: ProgressCallback;
+    onBatch?: (snapshot: Extraction) => void;
+}
+
 /** Wrap plain text into a minimal TipTap doc JSON string (the canonical
  *  Story Bible description format). Empty paragraphs carry no text node. */
 function plainTextToTipTapJson(text: string): string {
@@ -236,7 +246,7 @@ function batchChapters(corpus: ChapterCorpusEntry[]): ChapterCorpusEntry[][] {
  */
 export async function extractStoryBible(
     bookId: string,
-    opts: { onProgress?: ProgressCallback } = {},
+    opts: ExtractOptions = {},
 ): Promise<StoryBibleExtraction> {
     const { corpus } = await loadCorpus(bookId);
     const existing = await getStorage().storyBible.listEntities(bookId);
@@ -258,6 +268,36 @@ export async function extractStoryBible(
     const entities: EntityProposal[] = [];
     const relationships: RelationshipProposal[] = [];
     let tokens = 0;
+
+    /** Build the extraction snapshot from the accumulated proposals. Reused by
+     *  the per-batch `onBatch` callback and the final return. */
+    const snapshot = (): StoryBibleExtraction => {
+        const items: PreviewItem[] = [
+            ...entities.map((entity) => ({
+                key: entity.key,
+                badgeKey: `ui.ai_extraction.badge.${entity.entityType}`,
+                title: entity.name,
+                detail: entity.description,
+                existing: entity.existing,
+            })),
+            ...relationships.map((rel) => ({
+                key: rel.key,
+                badgeKey: "ui.ai_extraction.badge.relationship",
+                title: `${rel.fromName} → ${rel.toName} (${rel.relType})`,
+                detail: rel.description,
+            })),
+        ];
+        return {
+            kind: "story-bible",
+            entities,
+            relationships,
+            existingByName,
+            existingRelations,
+            items,
+            notes: [],
+            tokens,
+        };
+    };
 
     const addEntity = (entityType: string, name: string, description: string): void => {
         const trimmed = name.trim();
@@ -314,40 +354,17 @@ export async function extractStoryBible(
                 description: asString(obj.description),
             });
         }
+
+        opts.onBatch?.(snapshot());
     }
 
-    const items: PreviewItem[] = [
-        ...entities.map((entity) => ({
-            key: entity.key,
-            badgeKey: `ui.ai_extraction.badge.${entity.entityType}`,
-            title: entity.name,
-            detail: entity.description,
-            existing: entity.existing,
-        })),
-        ...relationships.map((rel) => ({
-            key: rel.key,
-            badgeKey: "ui.ai_extraction.badge.relationship",
-            title: `${rel.fromName} → ${rel.toName} (${rel.relType})`,
-            detail: rel.description,
-        })),
-    ];
-
-    return {
-        kind: "story-bible",
-        entities,
-        relationships,
-        existingByName,
-        existingRelations,
-        items,
-        notes: [],
-        tokens,
-    };
+    return snapshot();
 }
 
 /** Extract a Storyboard preview (per-chapter summaries + plot arc + notes). */
 export async function extractStoryboard(
     bookId: string,
-    opts: { onProgress?: ProgressCallback } = {},
+    opts: ExtractOptions = {},
 ): Promise<StoryboardExtraction> {
     const { corpus, chapters } = await loadCorpus(bookId);
     const byIndex = new Map<number, Chapter>();
@@ -358,6 +375,24 @@ export async function extractStoryboard(
     const seenChapters = new Set<string>();
     const notes: string[] = [];
     let tokens = 0;
+
+    /** Build the extraction snapshot from the accumulated proposals, ordered
+     *  by chapter position. Reused by the per-batch `onBatch` callback and the
+     *  final return. */
+    const snapshot = (): StoryboardExtraction => {
+        const ordered = [...proposals].sort(
+            (a, b) =>
+                chapters.findIndex((c) => c.id === a.chapterId) -
+                chapters.findIndex((c) => c.id === b.chapterId),
+        );
+        const items: PreviewItem[] = ordered.map((proposal, idx) => ({
+            key: proposal.key,
+            badgeKey: "ui.ai_extraction.badge.chapter",
+            title: proposal.title || `#${idx + 1}`,
+            detail: proposal.summary,
+        }));
+        return { kind: "storyboard", chapters: ordered, items, notes, tokens };
+    };
 
     for (let i = 0; i < batches.length; i += 1) {
         opts.onProgress?.(i + 1, batches.length);
@@ -395,22 +430,11 @@ export async function extractStoryboard(
             const text = asString(note);
             if (text) notes.push(text);
         }
+
+        opts.onBatch?.(snapshot());
     }
 
-    proposals.sort((a, b) => {
-        const ai = chapters.findIndex((c) => c.id === a.chapterId);
-        const bi = chapters.findIndex((c) => c.id === b.chapterId);
-        return ai - bi;
-    });
-
-    const items: PreviewItem[] = proposals.map((proposal) => ({
-        key: proposal.key,
-        badgeKey: "ui.ai_extraction.badge.chapter",
-        title: proposal.title || `#${proposals.indexOf(proposal) + 1}`,
-        detail: proposal.summary,
-    }));
-
-    return { kind: "storyboard", chapters: proposals, items, notes, tokens };
+    return snapshot();
 }
 
 /** Read the book's language code for prompt localisation (best-effort). */

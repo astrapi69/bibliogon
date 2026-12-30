@@ -7,6 +7,7 @@ import {
   applyStoryboard,
   extractStoryBible,
   extractStoryboard,
+  type StoryBibleExtraction,
 } from "./storyExtraction";
 
 // Fully mock the browser-direct LLM client: tests drive the canned model
@@ -143,6 +144,72 @@ describe("extractStoryBible", () => {
     const chen = result.entities.find((e) => e.name === "Chen");
     expect(elias?.existing).toBe(true);
     expect(chen?.existing).toBe(false);
+  });
+
+  it("emits an onBatch snapshot after each completed AI round-trip", async () => {
+    // Two chapters each large enough to overflow the per-request char budget,
+    // so the corpus splits into two batches -> two AI round-trips.
+    const long = "w".repeat(9000);
+    storage.chapters.list.mockResolvedValue([
+      { id: "c1", title: "K1", content: tiptap(long), version: 1 },
+      { id: "c2", title: "K2", content: tiptap(long), version: 1 },
+    ]);
+    mockAiChat.mockResolvedValueOnce({
+      content: JSON.stringify({
+        characters: [{ name: "Elias", description: "a" }],
+        locations: [], timeline: [], themes: [], relationships: [],
+      }),
+      model: "gpt", usage: { total_tokens: 1 },
+    });
+    mockAiChat.mockResolvedValueOnce({
+      content: JSON.stringify({
+        characters: [{ name: "Chen", description: "b" }],
+        locations: [], timeline: [], themes: [], relationships: [],
+      }),
+      model: "gpt", usage: { total_tokens: 1 },
+    });
+
+    const snapshots: StoryBibleExtraction[] = [];
+    const result = await extractStoryBible("b1", {
+      onBatch: (snapshot) => snapshots.push(snapshot as StoryBibleExtraction),
+    });
+
+    expect(mockAiChat).toHaveBeenCalledTimes(2);
+    // One snapshot per batch, growing monotonically as proposals accumulate.
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0].items).toHaveLength(1);
+    expect(snapshots[1].items).toHaveLength(2);
+    // The final snapshot is identical to the returned result.
+    expect(snapshots[snapshots.length - 1]).toEqual(result);
+  });
+
+  it("keeps completed-batch results (via onBatch) when a later batch fails", async () => {
+    const long = "w".repeat(9000);
+    storage.chapters.list.mockResolvedValue([
+      { id: "c1", title: "K1", content: tiptap(long), version: 1 },
+      { id: "c2", title: "K2", content: tiptap(long), version: 1 },
+    ]);
+    mockAiChat.mockResolvedValueOnce({
+      content: JSON.stringify({
+        characters: [{ name: "Elias", description: "a" }],
+        locations: [], timeline: [], themes: [], relationships: [],
+      }),
+      model: "gpt", usage: { total_tokens: 1 },
+    });
+    // Second round-trip fails (e.g. provider timeout) after batch 1 succeeded.
+    mockAiChat.mockRejectedValueOnce(new Error("request timed out"));
+
+    const snapshots: StoryBibleExtraction[] = [];
+    await expect(
+      extractStoryBible("b1", {
+        onBatch: (snapshot) => snapshots.push(snapshot as StoryBibleExtraction),
+      }),
+    ).rejects.toThrow();
+
+    // Batch 1's results survive the failure — the caller can still apply them.
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0].items).toHaveLength(1);
+    expect(snapshots[0].entities[0]).toMatchObject({ name: "Elias" });
   });
 });
 
