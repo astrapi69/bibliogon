@@ -211,12 +211,28 @@ async function loadCorpus(
     return { corpus, chapters };
 }
 
-/** Split chapters into batches that each fit the per-request char budget. */
+/** Split a chapter that exceeds the per-request budget into consecutive text
+ *  fragments (same index, so results still map back onto the chapter). */
+function splitOversized(entry: ChapterCorpusEntry): ChapterCorpusEntry[] {
+    const overhead = entry.title.length + 40;
+    if (entry.text.length + overhead <= CHAR_BUDGET) return [entry];
+    const budget = Math.max(1, CHAR_BUDGET - overhead);
+    const fragments: ChapterCorpusEntry[] = [];
+    for (let offset = 0; offset < entry.text.length; offset += budget) {
+        fragments.push({ index: entry.index, title: entry.title, text: entry.text.slice(offset, offset + budget) });
+    }
+    return fragments;
+}
+
+/** Split chapters into batches that each fit the per-request char budget.
+ *  Chapters larger than the budget are first split into fragments so a single
+ *  very long chapter never produces one oversized request. */
 function batchChapters(corpus: ChapterCorpusEntry[]): ChapterCorpusEntry[][] {
+    const expanded = corpus.flatMap((entry) => splitOversized(entry));
     const batches: ChapterCorpusEntry[][] = [];
     let current: ChapterCorpusEntry[] = [];
     let size = 0;
-    for (const entry of corpus) {
+    for (const entry of expanded) {
         const entrySize = entry.text.length + entry.title.length + 40;
         if (current.length > 0 && size + entrySize > CHAR_BUDGET) {
             batches.push(current);
