@@ -78,6 +78,9 @@ class GenerateRequest(BaseModel):
     system: str = Field(default="")
     model: str = Field(default="")
     temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(
+        default=None, ge=1, le=16384, description="Generation budget override"
+    )
     book_id: str = Field(default="", description="Book ID for usage tracking")
 
 
@@ -140,6 +143,7 @@ async def generate_text(req: GenerateRequest) -> dict[str, Any]:
             messages=messages,
             model=req.model,
             temperature=req.temperature,
+            max_tokens=req.max_tokens,
         )
         usage = result.get("usage", {})
         _track_usage(req.book_id, usage)

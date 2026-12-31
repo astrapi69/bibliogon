@@ -74,6 +74,9 @@ export async function aiComplete(
         .filter((message) => message.role !== "system")
         .map((message) => message.content)
         .join("\n\n");
-    const result = await api.ai.generate(user, system, opts.bookId ?? "");
+    const result = await api.ai.generate(user, system, opts.bookId ?? "", {
+        maxTokens: opts.maxTokens,
+        temperature: opts.temperature,
+    });
     return { content: result.content, tokens: 0 };
 }

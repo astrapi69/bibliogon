@@ -22,10 +22,21 @@ export const ai = {
     }),
 
   /** Free-form generation used by the editor's AI panel. */
-  generate: (prompt: string, system: string, bookId: string) =>
+  generate: (
+    prompt: string,
+    system: string,
+    bookId: string,
+    opts: { maxTokens?: number; temperature?: number } = {},
+  ) =>
     request<AiGenerateResponse>("/ai/generate", {
       method: "POST",
-      body: JSON.stringify({ prompt, system, book_id: bookId }),
+      body: JSON.stringify({
+        prompt,
+        system,
+        book_id: bookId,
+        ...(opts.maxTokens != null ? { max_tokens: opts.maxTokens } : {}),
+        ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
+      }),
     }),
 
   /** Submit an async chapter review. The caller subscribes to

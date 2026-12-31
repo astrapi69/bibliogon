@@ -67,10 +67,26 @@ describe("aiComplete", () => {
     it("online (api): flattens system + user into the backend generate call", async () => {
         storage.mode = "api";
         const result = await aiComplete(MESSAGES, { bookId: "b9" });
-        expect(mockGenerate).toHaveBeenCalledWith("Hello world.", "Rewrite the passage.", "b9");
+        expect(mockGenerate).toHaveBeenCalledWith(
+            "Hello world.",
+            "Rewrite the passage.",
+            "b9",
+            { maxTokens: undefined, temperature: undefined },
+        );
         expect(result).toEqual({ content: "ONLINE", tokens: 0 });
         // The browser-direct path is never used online.
         expect(mockAiChat).not.toHaveBeenCalled();
+    });
+
+    it("online (api): forwards maxTokens + temperature to the backend", async () => {
+        storage.mode = "api";
+        await aiComplete(MESSAGES, { bookId: "b10", maxTokens: 512, temperature: 0.3 });
+        expect(mockGenerate).toHaveBeenCalledWith(
+            "Hello world.",
+            "Rewrite the passage.",
+            "b10",
+            { maxTokens: 512, temperature: 0.3 },
+        );
     });
 
     it("online (api): does not require an AI config (key lives server-side)", async () => {
