@@ -120,6 +120,34 @@ describe("extractStoryBible", () => {
     expect(result.kind).toBe("story-bible");
   });
 
+  it("splits a single oversized chapter into multiple budget-sized batches", async () => {
+    // One chapter of 30k chars far exceeds the 14k per-request budget. It must
+    // be split into consecutive fragments (not sent as one oversized request),
+    // so the model gets a feasible prompt within the per-request budget.
+    const huge = "w".repeat(30000);
+    storage.chapters.list.mockResolvedValue([
+      { id: "c1", title: "K1", content: tiptap(huge), version: 1 },
+    ]);
+    reply({
+      characters: [{ name: "Elias", description: "a" }],
+      locations: [], timeline: [], themes: [], relationships: [],
+    });
+
+    const result = await extractStoryBible("b1");
+
+    // 30000 chars / ~13958 per fragment -> 3 round-trips, not 1.
+    expect(mockAiChat).toHaveBeenCalledTimes(3);
+    // Each sent prompt stays within the per-request char budget.
+    for (const call of mockAiChat.mock.calls) {
+      const prompt = (call[1] as Array<{ content: string }>)
+        .map((message) => message.content)
+        .join("\n");
+      expect(prompt.length).toBeLessThan(20000);
+    }
+    // Fragment proposals dedupe onto a single entity.
+    expect(result.entities).toHaveLength(1);
+  });
+
   it("marks proposals that already exist (augment, never overwrite)", async () => {
     storage.chapters.list.mockResolvedValue([
       { id: "c1", title: "K1", content: tiptap("Elias und Chen"), version: 1 },
